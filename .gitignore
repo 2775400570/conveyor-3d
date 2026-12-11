@@ -1,0 +1,21 @@
+# 依赖
+node_modules/
+
+# Python 缓存（blender 脚本）
+__pycache__/
+*.pyc
+
+# 日志与临时文件
+*.log
+*.tmp
+.DS_Store
+Thumbs.db
+
+# 开发期临时截图：根目录 png 全部忽略，仅保留 README 引用的几张
+/*.png
+!/machine.png
+!/preview-conveyor.png
+!/cmp.png
+
+# 参考图里的调试截图
+ref/*.png

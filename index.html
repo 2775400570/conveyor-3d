@@ -1,0 +1,369 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>NE Conveyor · 产品三维实时预览</title>
+<script>
+  window.addEventListener('error', (e) => {
+    const node = document.getElementById('loader');
+    if (node) { node.textContent = 'ERR: ' + (e.message || e.error) + ' @ ' + e.filename + ':' + e.lineno; node.style.letterSpacing = '0'; node.style.fontSize = '13px'; }
+    console.error('[boot]', e.message, e.filename, e.lineno);
+  });
+  window.addEventListener('unhandledrejection', (e) => {
+    const node = document.getElementById('loader');
+    if (node) { node.textContent = 'REJ: ' + (e.reason && e.reason.message ? e.reason.message : e.reason); node.style.letterSpacing = '0'; node.style.fontSize = '13px'; }
+  });
+</script>
+<style>
+  :root {
+    --bg: #0a0d11;
+    --panel: rgba(14, 18, 24, 0.84);
+    --line: rgba(255, 255, 255, 0.10);
+    --line-strong: rgba(255, 255, 255, 0.18);
+    --fg: #e8edf3;
+    --fg-dim: #8b98a8;
+    --accent: #e02b2b;
+    --accent-soft: rgba(224, 43, 43, 0.14);
+    --font: "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+    --mono: "SF Mono", "JetBrains Mono", Consolas, "Courier New", monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: var(--bg); color: var(--fg);
+    font-family: var(--font); overflow: hidden;
+    -webkit-font-smoothing: antialiased;
+  }
+  #stage { position: fixed; inset: 0; }
+  canvas { display: block; width: 100%; height: 100%; }
+
+  .hud { position: fixed; z-index: 10; }
+
+  /* 左上标题 */
+  .brand { top: 24px; left: 26px; max-width: 400px; pointer-events: none; }
+  .brand .eyebrow {
+    font-family: var(--mono); font-size: 10px; letter-spacing: 0.24em;
+    color: var(--accent); text-transform: uppercase;
+  }
+  .brand h1 { margin: 8px 0 6px; font-size: 25px; font-weight: 700; line-height: 1.15; }
+  .brand .rule { width: 56px; height: 2px; margin: 13px 0 11px;
+    background: linear-gradient(90deg, var(--accent), transparent); }
+  .brand p { margin: 0; font-size: 12.5px; line-height: 1.7; color: var(--fg-dim); max-width: 330px; }
+
+  /* 右侧面板 */
+  .panel {
+    top: 24px; right: 24px; width: 302px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    backdrop-filter: blur(18px) saturate(120%);
+  }
+  .panel-head {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 13px 14px 12px;
+    border-bottom: 1px solid var(--line);
+  }
+  .panel-head h2 {
+    margin: 0; font-size: 10.5px; font-family: var(--mono);
+    letter-spacing: 0.16em; color: var(--fg-dim); font-weight: 500; text-transform: uppercase;
+  }
+  .tools { display: flex; gap: 5px; }
+  .tool {
+    width: 22px; height: 22px; padding: 0; line-height: 1;
+    display: flex; align-items: center; justify-content: center;
+    background: rgba(255,255,255,0.05); border: 1px solid var(--line);
+    color: var(--fg-dim); border-radius: 3px; cursor: pointer;
+    font-size: 12px; font-family: var(--mono); transition: all 0.15s ease;
+  }
+  .tool:hover { color: var(--fg); border-color: var(--line-strong); background: rgba(255,255,255,0.10); }
+
+  .panel-body { padding: 14px 14px 15px; max-height: calc(100vh - 120px); overflow-y: auto; }
+  .panel.folded .panel-body { display: none; }
+  .panel.min { display: none; }
+
+  .field { margin-bottom: 13px; }
+  .field[hidden] { display: none; }
+  .field .row { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 7px; }
+  .field label { font-size: 12px; color: #c3cddb; }
+  .scene-select {
+    width: 100%; min-height: 38px; padding: 6px 10px;
+    border: 1px solid var(--line-strong); border-radius: 3px;
+    background: var(--bg); color: var(--fg); font: inherit; font-size: 13px;
+    color-scheme: dark;
+  }
+  .scene-select:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
+  .brand {
+    padding: 12px 16px; max-width: min(400px, 70vw);
+    border: 1px solid var(--line); border-radius: 5px; background: var(--panel);
+  }
+  .brand .eyebrow { color: #ff8b85; }
+  .hint { padding: 6px 10px; border-radius: 5px; background: var(--panel); }
+  .hint #hud-product { color: #ff8b85; }
+  .field output { font-family: var(--mono); font-size: 12px; font-variant-numeric: tabular-nums; }
+
+  .prod-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+  .pcard {
+    display: flex; flex-direction: column; gap: 2px; text-align: left;
+    padding: 8px 9px; border-radius: 3px; cursor: pointer;
+    border: 1px solid var(--line); background: rgba(255,255,255,0.02);
+    transition: all 0.16s ease; font-family: var(--font);
+  }
+  .pcard b { font-size: 11.5px; font-weight: 500; color: #d6dee8; letter-spacing: 0.01em; }
+  .pcard i { font-size: 9.5px; font-style: normal; color: var(--fg-dim); font-family: var(--mono); }
+  .pcard:hover { border-color: var(--line-strong); background: rgba(255,255,255,0.06); }
+  .pcard.on { border-color: rgba(224,43,43,0.75); background: var(--accent-soft); }
+  .pcard.on b { color: #fff; }
+
+  input[type="range"] {
+    -webkit-appearance: none; appearance: none;
+    width: 100%; height: 2px; border-radius: 2px;
+    background: rgba(255, 255, 255, 0.16); outline: none;
+  }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none; width: 11px; height: 11px; border-radius: 50%;
+    background: var(--fg); border: 2px solid var(--bg);
+    box-shadow: 0 0 0 1px var(--line-strong); cursor: pointer;
+  }
+  input[type="range"]::-moz-range-thumb {
+    width: 11px; height: 11px; border: 2px solid var(--bg); border-radius: 50%;
+    background: var(--fg); cursor: pointer;
+  }
+
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip {
+    font-size: 11.5px; padding: 5px 10px; border-radius: 3px;
+    border: 1px solid var(--line); background: transparent;
+    color: var(--fg-dim); cursor: pointer; font-family: var(--font);
+    transition: all 0.16s ease;
+  }
+  .chip:hover { color: var(--fg); border-color: var(--line-strong); }
+  .chip.on { color: #fff; border-color: rgba(224, 43, 43, 0.7); background: var(--accent-soft); }
+
+  /* 配色色板 */
+  .chip.sw { display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px; }
+  .chip.sw i {
+    display: block; width: 10px; height: 10px; border-radius: 2px;
+    background: var(--sw, #8a939c);
+    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.45);
+  }
+  .chip.sw.on i { box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.6); }
+
+  .btn-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; margin-top: 2px; min-width: 0; }
+  .btn {
+    font-size: 11.5px; padding: 9px 8px; border-radius: 3px;
+    border: 1px solid var(--line-strong); background: rgba(255,255,255,0.04);
+    color: var(--fg); cursor: pointer; font-family: var(--font);
+    transition: all 0.16s ease;
+    min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .btn:hover { background: rgba(255,255,255,0.10); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn.primary:hover { filter: brightness(1.12); }
+  .btn.wide { grid-column: 1 / -1; }
+
+  /* 最小化后的浮标 */
+  .fab {
+    display: none; position: fixed; z-index: 20;
+    top: 24px; right: 24px; padding: 9px 15px;
+    background: var(--panel); border: 1px solid var(--line-strong);
+    border-radius: 4px; color: var(--fg); cursor: pointer;
+    font-family: var(--font); font-size: 12px;
+    backdrop-filter: blur(14px); align-items: center; gap: 7px;
+  }
+  .fab.show { display: flex; }
+  .fab::before {
+    content: ""; width: 6px; height: 6px; border-radius: 50%;
+    background: var(--accent); display: inline-block;
+  }
+
+  /* 左下读数 */
+  .readout {
+    left: 26px; bottom: 26px; display: flex;
+    border: 1px solid var(--line); background: var(--panel);
+    backdrop-filter: blur(16px); border-radius: 3px; overflow: hidden;
+  }
+  .readout .cell { padding: 11px 16px; border-right: 1px solid var(--line); min-width: 92px; }
+  .readout .cell:last-child { border-right: 0; }
+  .readout .k { font-size: 9.5px; font-family: var(--mono); color: var(--fg-dim); letter-spacing: 0.1em; margin-bottom: 5px; }
+  .readout .v { font-size: 16px; font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  .readout .v small { font-size: 10px; color: var(--fg-dim); margin-left: 2px; }
+
+  .hint {
+    right: 24px; bottom: 26px; font-size: 11px; color: var(--fg-dim);
+    font-family: var(--mono); letter-spacing: 0.06em; text-align: right;
+    line-height: 1.9; pointer-events: none;
+  }
+  .hint b { color: #c3cddb; font-weight: 500; }
+  .hint #hud-product { color: var(--accent); }
+
+  #loader {
+    position: fixed; inset: 0; z-index: 40;
+    display: flex; align-items: center; justify-content: center;
+    background: var(--bg); transition: opacity 0.5s ease;
+    font-family: var(--mono); font-size: 11px;
+    letter-spacing: 0.22em; color: var(--fg-dim);
+  }
+  #loader.hide { opacity: 0; pointer-events: none; }
+
+  @media (max-width: 860px) {
+    .brand { top: 14px; left: 16px; max-width: 66vw; }
+    .brand .eyebrow { display: none; }
+    .brand h1 { font-size: 17px; margin-top: 0; }
+    .brand p { display: none; }
+    .panel {
+      top: auto; bottom: 0; left: 0; right: 0; width: 100%;
+      border-radius: 8px 8px 0 0;
+      max-height: 56vh; display: flex; flex-direction: column;
+    }
+    .panel.folded { max-height: none; }
+    .panel-head { flex: 0 0 auto; padding: 11px 16px; }
+    .panel-body { padding: 13px 16px 16px; max-height: none; overflow-y: auto; flex: 1 1 auto; }
+    .readout {
+      left: 10px; bottom: calc(56vh + 8px);
+      transform: scale(0.72); transform-origin: bottom left;
+    }
+    .hint { display: none; }
+    .fab { top: 14px; right: 14px; }
+  }
+</style>
+</head>
+<body>
+  <div id="stage"></div>
+
+  <div class="hud brand">
+    <div class="eyebrow">NE · Product System / Real-time 3D</div>
+    <h1 id="brand-title">辊轮输送线 · 三维预览</h1>
+    <div class="rule"></div>
+    <p>参数化建模 · 实时动画 · WebGL 直出。切换产品与参数，模型与节拍同步重算，无需重新加载页面。</p>
+  </div>
+
+  <div class="hud panel" id="panel">
+    <div class="panel-head" id="panel-head">
+      <h2>产品与工况参数</h2>
+      <div class="tools">
+        <button class="tool" id="p-fold" title="折叠" aria-label="折叠面板">−</button>
+        <button class="tool" id="p-min" title="最小化" aria-label="最小化面板">▁</button>
+      </div>
+    </div>
+
+    <div class="panel-body" id="panel-body">
+      <div class="field">
+        <div class="row"><label>选择产品</label></div>
+        <div class="prod-grid" id="prod-grid">
+          <button class="pcard" data-prod="roller"><b>辊轮输送线</b><i>GSQ</i></button>
+          <button class="pcard" data-prod="belt"><b>包胶皮带线</b><i>BS2</i></button>
+          <button class="pcard" data-prod="chain"><b>顶置链输送线</b><i>PS2</i></button>
+          <button class="pcard" data-prod="line"><b>整线 · 含头部工位</b><i>NE-LINE</i></button>
+          <button class="pcard" data-prod="headstation"><b>头部工位（实拍款）</b><i>NE-HS2</i></button>
+          <button class="pcard" data-prod="highspeed"><b>头部工位（型材款）</b><i>NE-HS</i></button>
+        </div>
+      </div>
+
+      <div class="field">
+        <div class="row"><label for="p-environment">展示场景</label></div>
+        <select class="scene-select" id="p-environment">
+          <option value="warehouse">空旷厂房</option>
+          <option value="yard">室外厂区</option>
+          <option value="workshop">工厂车间</option>
+          <option value="studio">产品棚拍（纯白）</option>
+        </select>
+      </div>
+
+      <div class="field">
+        <div class="row"><label>光照模式</label></div>
+        <div class="chips" id="light-chips">
+          <button class="chip on" data-light="day" title="日间">日间</button>
+          <button class="chip" data-light="dusk" title="黄昏">黄昏</button>
+          <button class="chip" data-light="night" title="夜间">夜间</button>
+          <button class="chip" data-light="overcast" title="阴天">阴天</button>
+        </div>
+      </div>
+
+      <div class="field">
+        <div class="row"><label>设备配色</label></div>
+        <div class="chips" id="color-chips">
+          <button class="chip sw on" data-color="std" title="银灰出厂"><i style="--sw:#dadde0"></i>银灰</button>
+          <button class="chip sw" data-color="steel" title="全不锈钢"><i style="--sw:#c9d1d8"></i>不锈钢</button>
+          <button class="chip sw" data-color="graphite" title="哑光黑"><i style="--sw:#3b4148"></i>哑光黑</button>
+          <button class="chip sw" data-color="blue" title="工业蓝"><i style="--sw:#2c6199"></i>工业蓝</button>
+          <button class="chip sw" data-color="red" title="警示红"><i style="--sw:#a32c31"></i>警示红</button>
+        </div>
+      </div>
+
+      <div class="field f-conv">
+        <div class="row"><label for="p-length">输送长度</label><output id="o-length">6.0 m</output></div>
+        <input type="range" id="p-length" min="3" max="12" step="0.5" value="6" />
+      </div>
+
+      <div class="field f-conv">
+        <div class="row"><label for="p-width">带宽</label><output id="o-width">600 mm</output></div>
+        <input type="range" id="p-width" min="400" max="1000" step="50" value="600" />
+      </div>
+
+      <div class="field">
+        <div class="row"><label for="p-speed">线速度</label><output id="o-speed">0.60 m/s</output></div>
+        <input type="range" id="p-speed" min="0.1" max="1.4" step="0.05" value="0.6" />
+      </div>
+
+      <div class="field f-conv">
+        <div class="row"><label for="p-load">单件负载</label><output id="o-load">150 kg</output></div>
+        <input type="range" id="p-load" min="60" max="3000" step="20" value="150" />
+      </div>
+
+      <div class="field" id="grp-conv">
+        <div class="row"><label>附件</label></div>
+        <div class="chips">
+          <button class="chip on" id="t-guide">侧向护栏</button>
+          <button class="chip on" id="t-sensor">到位检测</button>
+          <button class="chip" id="t-motor">驱动电机</button>
+        </div>
+      </div>
+
+      <div class="field" id="grp-hs" hidden>
+        <div class="row"><label>机构动作</label></div>
+        <div class="chips">
+          <button class="chip on" id="t-air">气缸往复</button>
+          <button class="chip on" id="t-cell">工件流转</button>
+          <button class="chip on" id="t-lamp">信号灯</button>
+        </div>
+      </div>
+
+      <div class="btn-row">
+        <button class="btn" id="b-play">暂停</button>
+        <button class="btn" id="b-cam">视角 · ISO</button>
+        <button class="btn" id="b-xr">进入 VR</button>
+        <button class="btn" id="b-rec">录制视频</button>
+        <button class="btn primary wide" id="b-shot">导出当前视角截图</button>
+      </div>
+    </div>
+  </div>
+
+  <button class="fab" id="fab">显示面板</button>
+
+  <div class="hud readout">
+    <div class="cell"><div class="k">LINE SPEED</div><div class="v" id="r-speed">0.60<small>m/s</small></div></div>
+    <div class="cell"><div class="k">THROUGHPUT</div><div class="v" id="r-rate">—</div></div>
+    <div class="cell"><div class="k">STATIONS</div><div class="v" id="r-station">—</div></div>
+    <div class="cell"><div class="k">FPS</div><div class="v" id="r-fps">—</div></div>
+  </div>
+
+  <div class="hud hint">
+    <b>左键拖拽</b> 旋转　<b>滚轮</b> 缩放　<b>右键</b> 平移<br />
+    <span id="hud-product">辊轮输送线</span> · WEBGL2 / PBR
+  </div>
+
+  <div id="loader">LOADING PRODUCT SYSTEM…</div>
+
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "./vendor/three.module.js",
+      "three/addons/controls/OrbitControls.js": "./vendor/OrbitControls.js",
+      "three/addons/": "./vendor/addons/"
+    }
+  }
+  </script>
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
